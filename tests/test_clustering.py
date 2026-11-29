@@ -26,7 +26,7 @@ def test_labels_follow_centroid_prices_not_cluster_numbers():
 def test_obvious_cases():
     r = run_kmeans(load_default()).data.set_index("Model_Name")["Category"]
     assert r["GPT-6 Luna"] == "Budget" and r["Claude Haiku 5.5"] == "Budget"
-    assert r["GPT-6 Astra"] == "Premium"
+    assert r["GPT-6.2 Astra"] == "Premium"
 
 
 def test_result_independent_of_row_order():

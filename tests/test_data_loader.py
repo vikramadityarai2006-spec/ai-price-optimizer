@@ -14,9 +14,10 @@ def _row(**kw):
 
 def test_bundled_csv_is_valid():
     df = load_default()
-    assert 15 <= len(df) <= 20
+    assert len(df) == 12
     assert set(df["Provider"]) == {"OpenAI", "Google Gemini", "Anthropic Claude", "xAI Grok"}
     assert (df["Input_Price_Per_1M_Tokens"] > 0).all() and (df["Output_Price_Per_1M_Tokens"] > 0).all()
+    assert (df["Context_Window_Tokens"] > 0).all()
     assert all(c in df.columns for c in REQUIRED_COLUMNS)
 
 

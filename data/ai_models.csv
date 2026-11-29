@@ -1,21 +1,13 @@
-Provider,Model_Name,Input_Price_Per_1M_Tokens,Output_Price_Per_1M_Tokens,Maximum_Input_Tokens,Maximum_Output_Tokens,Last_Updated,Pricing_Source,Price_Status
-OpenAI,GPT-6 Luna,0.10,0.50,300000000,60000000,2026-11-28,https://openai.com/api/ (via VentureBeat 2026-09-22),Press-reported
-OpenAI,GPT-5.4 mini,0.75,4.50,200000000,40000000,2026-11-28,https://openai.com/api/pricing/,Official
-OpenAI,GPT-6.1 Sol,2.00,10.00,400000000,80000000,2026-11-28,https://developers.openai.com/api/docs/pricing (via requesty.ai),Press-reported
-OpenAI,GPT-5.4,2.50,15.00,200000000,40000000,2026-11-28,https://openai.com/api/pricing/,Official
-OpenAI,GPT-5.5,5.00,30.00,100000000,20000000,2026-11-28,https://openai.com/api/pricing/,Official
-OpenAI,GPT-6 Astra,10.00,50.00,50000000,10000000,2026-11-28,https://developers.openai.com/api/docs/models/gpt-6-astra,Press-reported
-Google Gemini,Gemini 3.5 Flash-Lite,0.30,1.50,300000000,60000000,2026-11-28,https://cloud.google.com/vertex-ai/generative-ai/pricing,Official
-Google Gemini,Gemini 3.8 Flash,0.75,3.75,250000000,50000000,2026-11-28,https://ai.google.dev/gemini-api/docs/pricing (intro rate until 2026-12-31),Official
-Google Gemini,Gemini 3.1 Pro Preview,2.00,12.00,150000000,30000000,2026-11-28,https://cloud.google.com/vertex-ai/generative-ai/pricing,Official
-Google Gemini,Gemini 4 Argon,4.00,20.00,100000000,20000000,2026-11-28,https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-argon/ (post-intro rate from 2026-12-01),Press-reported
-Google Gemini,Gemini 4 Carbon,4.00,20.00,80000000,16000000,2026-11-28,https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-carbon-now-available/ (post-intro rate from 2026-12-01),Press-reported
-Anthropic Claude,Claude Haiku 5.5,0.10,0.50,250000000,50000000,2026-11-28,https://platform.claude.com/docs/en/about-claude/pricing (prompts up to 100K),Press-reported
-Anthropic Claude,Claude Haiku 4.5,1.00,5.00,150000000,30000000,2026-11-28,https://platform.claude.com/docs/en/about-claude/pricing,Press-reported
-Anthropic Claude,Claude Sonnet 5.5,2.00,10.00,300000000,60000000,2026-11-28,https://platform.claude.com/docs/en/about-claude/pricing,Press-reported
-Anthropic Claude,Claude Opus 5.5,4.00,20.00,100000000,20000000,2026-11-28,https://platform.claude.com/docs/en/about-claude/pricing,Press-reported
-Anthropic Claude,Claude Fable 5.2,8.00,40.00,40000000,8000000,2026-11-28,https://platform.claude.com/docs/en/models/fable-5-2/overview,Press-reported
-xAI Grok,Grok 4.1 Fast,0.20,0.50,300000000,60000000,2026-11-28,https://docs.x.ai/developers/models/grok-4-1-fast-non-reasoning,Official
-xAI Grok,Grok Code Fast 1,0.20,1.50,150000000,30000000,2026-11-28,https://docs.x.ai/docs/models (older listing; verify),Press-reported
-xAI Grok,Grok 4.7,2.00,6.00,200000000,40000000,2026-11-28,https://docs.x.ai/docs/models/grok-4.7 (prompts under 200K),Official
-xAI Grok,Grok 4.7 (long context),4.00,12.00,100000000,20000000,2026-11-28,https://docs.x.ai/docs/pricing (prompts over 200K),Press-reported
+Provider,Model_Name,Input_Price_Per_1M_Tokens,Output_Price_Per_1M_Tokens,Context_Window_Tokens,Supported_Inputs,Maximum_Input_Tokens,Maximum_Output_Tokens,Last_Updated,Pricing_Source,Price_Status
+OpenAI,GPT-6 Luna,0.10,0.50,1050000,"Text, Image",300000000,60000000,2026-11-29,https://openai.com/api/pricing/,Official
+OpenAI,GPT-6.2 Sol,2.00,10.00,1050000,"Text, Image",400000000,80000000,2026-11-29,https://openai.com/api/pricing/,Official
+OpenAI,GPT-6.2 Astra,8.00,40.00,1050000,"Text, Image",50000000,10000000,2026-11-29,https://openai.com/api/pricing/,Official
+Google Gemini,Gemini 3.5 Flash-Lite,0.30,2.50,1048576,"Text, Image, Audio, Video, PDF",300000000,60000000,2026-11-29,https://ai.google.dev/gemini-api/docs/pricing,Official
+Google Gemini,Gemini 4 Hydrogen,1.50,7.50,1048576,"Text, Image, Audio, Video, PDF",250000000,50000000,2026-11-29,https://ai.google.dev/gemini-api/docs/pricing,Official
+Google Gemini,Gemini 4 Neon,3.00,15.00,1048576,"Text, Image, Audio, Video, PDF",150000000,30000000,2026-11-29,https://ai.google.dev/gemini-api/docs/pricing,Official
+Anthropic Claude,Claude Haiku 5.5,0.10,0.50,1000000,"Text, Image, PDF",250000000,50000000,2026-11-29,https://platform.claude.com/docs/en/about-claude/pricing (prompts < 100K),Official
+Anthropic Claude,Claude Sonnet 5.5,2.00,10.00,1000000,"Text, Image, PDF",300000000,60000000,2026-11-29,https://platform.claude.com/docs/en/about-claude/pricing,Official
+Anthropic Claude,Claude Opus 5.5,4.00,20.00,1000000,"Text, Image, PDF",100000000,20000000,2026-11-29,https://platform.claude.com/docs/en/about-claude/pricing,Official
+xAI Grok,Grok 4.1 Fast,0.20,0.50,2000000,"Text, Image, Files",300000000,60000000,2026-11-29,https://docs.x.ai/developers/models/grok-4-1-fast-non-reasoning,Official
+xAI Grok,Grok 4.3,1.25,2.50,1000000,"Text, Image",200000000,40000000,2026-11-29,https://docs.x.ai/docs/models,Official
+xAI Grok,Grok 4.7,2.00,6.00,500000,"Text, Image",100000000,20000000,2026-11-29,https://docs.x.ai/docs/models/grok-4.7 (prompts < 200K),Official

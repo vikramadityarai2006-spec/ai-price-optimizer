@@ -33,9 +33,9 @@ def test_estimated_cost_column_matches_formula():
 
 def test_provider_comparison_cost_ordering():
     df = add_estimated_cost(load_default(), 1_000_000, 1_000_000).set_index("Model_Name")
-    # Claude Haiku 5.5 ($0.10/$0.50) must be cheaper than Claude Opus 5.5 ($4/$20) and GPT-5.5 ($5/$30)
+    # Claude Haiku 5.5 ($0.10/$0.50) must be cheaper than Claude Opus 5.5 ($4/$20) and GPT-6.2 Astra ($8/$40)
     assert df.loc["Claude Haiku 5.5", "Estimated_Cost_USD"] < df.loc["Claude Opus 5.5", "Estimated_Cost_USD"]
-    assert df.loc["Claude Opus 5.5", "Estimated_Cost_USD"] < df.loc["GPT-5.5", "Estimated_Cost_USD"]
+    assert df.loc["Claude Opus 5.5", "Estimated_Cost_USD"] < df.loc["GPT-6.2 Astra", "Estimated_Cost_USD"]
 
 
 def test_format_tokens():

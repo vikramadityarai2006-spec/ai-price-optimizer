@@ -1,4 +1,4 @@
-"""Smoke tests: run every Streamlit page headlessly and make sure nothing crashes."""
+"""Smoke tests: run every Streamlit page headlessly and verify key user flows."""
 import pathlib
 
 import pytest
@@ -14,43 +14,58 @@ def test_page_runs(page):
     assert not at.exception, [e.value for e in at.exception]
 
 
-def test_optimizer_page_budget_failure_message():
-    at = AppTest.from_file(str(ROOT / "pages/5_Cost_Optimization.py"), default_timeout=60).run()
-    at.number_input[2].set_value(1.0)          # budget $1
+def test_file_analysis_manual_fallback_sets_context():
+    at = AppTest.from_file(str(ROOT / "pages/2_File_Analysis.py"), default_timeout=60).run()
+    # Click "Use manual token counts" button
+    at.button[0].click().run()
+    assert not at.exception
+    assert any("Saved manual workload" in s.value for s in at.success)
+    assert "analysis_context" in at.session_state
+
+
+def test_comparison_page_computes_opus_cost():
+    at = AppTest.from_file(str(ROOT / "pages/3_Model_Comparison.py"), default_timeout=60)
+    at.session_state["analysis_context"] = {
+        "mode": "manual",
+        "source_label": "Manual entry",
+        "task": "General Text Processing",
+        "preferred_model": "Claude Opus 5.5",
+        "input_tokens": 1_000_000,
+        "output_tokens": 500_000,
+        "input_tokens_by_provider": {
+            "OpenAI": 1_000_000,
+            "Google Gemini": 1_000_000,
+            "Anthropic Claude": 1_000_000,
+            "xAI Grok": 1_000_000,
+        },
+        "input_methods_by_provider": {
+            "OpenAI": "Manual",
+            "Google Gemini": "Manual",
+            "Anthropic Claude": "Manual",
+            "xAI Grok": "Manual",
+        },
+        "has_scanned_pages": False,
+    }
+    at.run()
+    assert not at.exception
+    html = " ".join(m.value for m in at.markdown)
+    # Claude Opus 5.5: $4/1M input * 1M + $20/1M out * 0.5M = $14.00
+    assert "$14.00" in html
+
+
+def test_recommendation_page_outputs_recommendation():
+    at = AppTest.from_file(str(ROOT / "pages/4_Model_Recommendation.py"), default_timeout=60).run()
+    assert not at.exception
+    assert any("Recommended model" in s.value for s in at.success)
+
+
+def test_analytics_lp_budget_failure_and_success():
+    at = AppTest.from_file(str(ROOT / "pages/5_Analytics.py"), default_timeout=60).run()
+    assert not at.exception
+    assert any("Optimal" in s.value for s in at.success)
+
+    # Set monthly budget to $1 and re-run LP form
+    at.number_input[2].set_value(1.0)
     at.button[0].click().run()
     assert not at.exception
     assert any("Infeasible (budget too low)" in e.value for e in at.error)
-
-
-def test_optimizer_page_success_default():
-    at = AppTest.from_file(str(ROOT / "pages/5_Cost_Optimization.py"), default_timeout=60).run()
-    assert any("Optimal" in s.value for s in at.success)
-
-
-def test_calculator_values():
-    at = AppTest.from_file(str(ROOT / "pages/3_Token_Calculator.py"), default_timeout=60).run()
-    at.selectbox[0].set_value("Claude Opus 5.5").run()       # $4 in / $20 out per 1M
-    html = " ".join(m.value for m in at.markdown)
-    assert "$4.00" in html          # 1M input tokens x $4
-    assert "$10.00" in html         # 500K output tokens x $20
-    assert "$14.00" in html         # total
-
-
-def test_updated_dataset_is_used_by_kmeans_and_optimizer():
-    """Edits on the Data Management page live in session_state; every page must use them."""
-    from utils.data_loader import load_default
-    df = load_default().head(9).copy()
-    df.loc[0, "Input_Price_Per_1M_Tokens"] = 0.01   # make model 0 absurdly cheap
-
-    km = AppTest.from_file(str(ROOT / "pages/4_KMeans_Analysis.py"), default_timeout=60)
-    km.session_state["models_df"] = df
-    km.run()
-    assert not km.exception
-    assert "9 models" in " ".join(m.value for m in km.sidebar.caption) or "9 models" in " ".join(
-        c.value for c in km.sidebar.caption)
-
-    lp = AppTest.from_file(str(ROOT / "pages/5_Cost_Optimization.py"), default_timeout=60)
-    lp.session_state["models_df"] = df
-    lp.run()
-    assert not lp.exception
-    assert any("of 9 allowed" in m.value for m in lp.markdown)
