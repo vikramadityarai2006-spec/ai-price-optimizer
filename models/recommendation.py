@@ -1,12 +1,14 @@
-"""Deterministic Model Recommendation Engine.
+"""Smart AI Model Recommendation Engine.
 
-Evaluates models in three steps (no ML algorithms added):
-1. Context-window feasibility check (Total Estimated Tokens <= Context_Window_Tokens).
-2. Cost calculation using the standard per-1M-token formula.
-3. Transparent ranking in one of three modes:
-   - Lowest Cost
-   - Balanced (50% normalized cost efficiency + 50% normalized editorial task-fit)
-   - Best Capability (editorial task-fit primary, cost tie-breaker)
+Implements the weighted scoring system:
+    Score = (Quality Weight * Quality Score)
+          + (Cost Weight * Cost Efficiency)
+          + (Speed Weight * Speed Score)
+          + (Suitability Weight * Task Suitability)
+
+All four sub-scores are normalized to [0, 100] before combining. Models are
+first gated by context window capacity, categorized into Budget / Balanced /
+Premium via K-Means clustering, and checked against the user's monthly budget.
 """
 from dataclasses import dataclass, field
 
@@ -14,174 +16,190 @@ import pandas as pd
 
 from models.tasks import get_task
 from utils.calculations import TOKENS_PER_UNIT
+from utils.data_loader import get_merged_catalog
 
-RECOMMENDATION_MODES = ["Lowest Cost", "Balanced", "Best Capability"]
+PRIORITY_WEIGHTS: dict[str, dict[str, float]] = {
+    "Balanced": {"quality": 0.30, "cost": 0.30, "speed": 0.20, "suitability": 0.20},
+    "Cost": {"quality": 0.15, "cost": 0.55, "speed": 0.15, "suitability": 0.15},
+    "Quality": {"quality": 0.45, "cost": 0.10, "speed": 0.10, "suitability": 0.35},
+    "Speed": {"quality": 0.20, "cost": 0.20, "speed": 0.45, "suitability": 0.15},
+}
 
 
 @dataclass
 class RecommendationResult:
-    mode: str
     task_name: str
+    priority: str
+    weights: dict[str, float]
     recommended_model: str | None
     recommended_provider: str | None
-    recommended_cost: float | None
-    reason: str
-    cheapest_alternative: str | None
-    cheapest_alternative_cost: float | None
+    recommended_tier: str | None
+    recommendation_score: float | None
+    estimated_monthly_cost: float | None
+    fits_budget: bool
+    quality_score: float | None
+    speed_score: float | None
+    suitability_score: float | None
+    cost_efficiency_score: float | None
+    explanation: str
     ranked_df: pd.DataFrame = field(default_factory=pd.DataFrame)
     ineligible_df: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
-def _compute_task_fit(row: pd.Series, weights: dict[str, float]) -> float:
-    """Weighted average of editorial capability ratings on a 0-10 scale."""
-    total = 0.0
+def _minmax_100(series: pd.Series, higher_is_better: bool = True) -> pd.Series:
+    lo, hi = float(series.min()), float(series.max())
+    if hi <= lo:
+        return pd.Series([100.0] * len(series), index=series.index)
+    if higher_is_better:
+        return 100.0 * (series - lo) / (hi - lo)
+    return 100.0 * (hi - series) / (hi - lo)
+
+
+def _compute_task_suitability(row: pd.Series, weights: dict[str, float]) -> float:
+    score = 0.0
     for col, w in weights.items():
-        val = pd.to_numeric(row.get(col, 5.0), errors="coerce")
-        if pd.isna(val):
-            val = 5.0
-        total += float(val) * w
-    return total
+        val = pd.to_numeric(row.get(col, 50.0), errors="coerce")
+        score += float(50.0 if pd.isna(val) else val) * w
+    return score
 
 
 def recommend_models(
     models_df: pd.DataFrame,
-    capabilities_df: pd.DataFrame,
+    benchmarks_df: pd.DataFrame,
     task_name: str,
-    mode: str,
+    priority: str = "Balanced",
+    monthly_budget: float = 100.0,
+    monthly_requests: int = 1_000,
+    avg_input_tokens: int = 2_000,
+    avg_output_tokens: int = 500,
     input_tokens_by_provider: dict[str, int] | None = None,
-    default_input_tokens: int = 0,
-    output_tokens: int = 0,
+    custom_weights: dict[str, float] | None = None,
 ) -> RecommendationResult:
-    """Check context limits and rank models according to the chosen mode."""
-    if mode not in RECOMMENDATION_MODES:
-        raise ValueError(f"Unsupported recommendation mode: {mode}")
+    """Evaluate, normalize, and rank models for a user's workload and budget."""
+    if priority not in PRIORITY_WEIGHTS and custom_weights is None:
+        raise ValueError(f"Unsupported priority: {priority}")
+
+    raw_weights = dict(custom_weights or PRIORITY_WEIGHTS[priority])
+    w_sum = sum(raw_weights.values())
+    if w_sum <= 0:
+        raise ValueError("Recommendation weights must sum to a positive value.")
+    weights = {k: v / w_sum for k, v in raw_weights.items()}
 
     task = get_task(task_name)
-    work = models_df.copy()
+    work = get_merged_catalog(models_df, benchmarks_df)
 
-    if not capabilities_df.empty:
-        work = work.merge(capabilities_df, on="Model_Name", how="left")
-    else:
-        for col in ("Reasoning_Depth", "Coding_Quality", "Document_Multimodal", "Speed_Latency"):
-            work[col] = 5.0
-        work["Evidence_Basis"] = "Editorial ratings not provided; neutral baseline used."
+    prov_map = input_tokens_by_provider or {}
+    work["Input_Tokens_Per_Req"] = work["Provider"].map(lambda p: int(prov_map.get(p, avg_input_tokens)))
+    work["Output_Tokens_Per_Req"] = int(avg_output_tokens)
+    work["Total_Tokens_Per_Req"] = work["Input_Tokens_Per_Req"] + work["Output_Tokens_Per_Req"]
 
-    provider_tokens = input_tokens_by_provider or {}
-    work["Input_Tokens"] = work["Provider"].map(lambda p: int(provider_tokens.get(p, default_input_tokens)))
-    work["Output_Tokens"] = int(output_tokens)
-    work["Total_Tokens"] = work["Input_Tokens"] + work["Output_Tokens"]
-
-    work["Input_Cost_USD"] = (work["Input_Tokens"] / TOKENS_PER_UNIT) * work["Input_Price_Per_1M_Tokens"]
-    work["Output_Cost_USD"] = (work["Output_Tokens"] / TOKENS_PER_UNIT) * work["Output_Price_Per_1M_Tokens"]
-    work["Total_Cost_USD"] = work["Input_Cost_USD"] + work["Output_Cost_USD"]
+    work["Cost_Per_Request_USD"] = (
+        (work["Input_Tokens_Per_Req"] / TOKENS_PER_UNIT) * work["Input_Price_Per_1M_Tokens"]
+        + (work["Output_Tokens_Per_Req"] / TOKENS_PER_UNIT) * work["Output_Price_Per_1M_Tokens"]
+    )
+    work["Monthly_Expenditure_USD"] = work["Cost_Per_Request_USD"] * max(0, int(monthly_requests))
+    work["Fits_Budget"] = work["Monthly_Expenditure_USD"] <= float(monthly_budget)
 
     ctx_vals = pd.to_numeric(work.get("Context_Window_Tokens"), errors="coerce")
     work["Context_Window_Tokens"] = ctx_vals
-    work["Fits_Context"] = work["Context_Window_Tokens"].isna() | (work["Total_Tokens"] <= work["Context_Window_Tokens"])
-    work["Task_Fit_Score"] = work.apply(lambda r: _compute_task_fit(r, task.weights), axis=1)
+    work["Fits_Context"] = work["Context_Window_Tokens"].isna() | (
+        work["Total_Tokens_Per_Req"] <= work["Context_Window_Tokens"]
+    )
+
+    work["Raw_Quality"] = 0.5 * work["Accuracy_Score"] + 0.5 * work["Reasoning_Score"]
+    work["Raw_Speed"] = work["Speed_Score"]
+    work["Raw_Suitability"] = work.apply(
+        lambda r: _compute_task_suitability(r, task.suitability_weights), axis=1
+    )
 
     eligible = work[work["Fits_Context"]].copy()
     ineligible = work[~work["Fits_Context"]].copy()
 
     if eligible.empty:
         return RecommendationResult(
-            mode=mode,
             task_name=task_name,
+            priority=priority,
+            weights=weights,
             recommended_model=None,
             recommended_provider=None,
-            recommended_cost=None,
-            reason=(
-                "No model in the catalog has a context window large enough for "
-                f"{int(work['Total_Tokens'].max()):,} total tokens. Reduce input/output size or split the file."
+            recommended_tier=None,
+            recommendation_score=None,
+            estimated_monthly_cost=None,
+            fits_budget=False,
+            quality_score=None,
+            speed_score=None,
+            suitability_score=None,
+            cost_efficiency_score=None,
+            explanation=(
+                f"No model fits {int(work['Total_Tokens_Per_Req'].max()):,} tokens per request inside its "
+                "context window. Reduce input/output tokens or split the document."
             ),
-            cheapest_alternative=None,
-            cheapest_alternative_cost=None,
             ranked_df=eligible,
-            ineligible_df=ineligible,
+            ineligible_df=ineligible.reset_index(drop=True),
         )
 
-    # Normalize cost efficiency (10 = cheapest, 0 = most expensive) for transparent Balanced scoring
-    min_cost = float(eligible["Total_Cost_USD"].min())
-    max_cost = float(eligible["Total_Cost_USD"].max())
-    if max_cost > min_cost:
-        eligible["Cost_Efficiency_Score"] = 10.0 * (max_cost - eligible["Total_Cost_USD"]) / (max_cost - min_cost)
+    # Normalize all 4 criteria to [0, 100] across eligible models
+    eligible["Quality_Score"] = _minmax_100(eligible["Raw_Quality"], higher_is_better=True)
+    eligible["Speed_Score_Norm"] = _minmax_100(eligible["Raw_Speed"], higher_is_better=True)
+    eligible["Suitability_Score"] = _minmax_100(eligible["Raw_Suitability"], higher_is_better=True)
+    eligible["Cost_Efficiency"] = _minmax_100(eligible["Monthly_Expenditure_USD"], higher_is_better=False)
+
+    eligible["Recommendation_Score"] = (
+        weights["quality"] * eligible["Quality_Score"]
+        + weights["cost"] * eligible["Cost_Efficiency"]
+        + weights["speed"] * eligible["Speed_Score_Norm"]
+        + weights["suitability"] * eligible["Suitability_Score"]
+    )
+
+    # Prefer budget-fitting models first if any exist; otherwise rank all eligible models with clear warning.
+    budget_ok = eligible[eligible["Fits_Budget"]]
+    if not budget_ok.empty:
+        eligible = eligible.sort_values(
+            ["Fits_Budget", "Recommendation_Score", "Monthly_Expenditure_USD"],
+            ascending=[False, False, True],
+        )
     else:
-        eligible["Cost_Efficiency_Score"] = 10.0
-
-    if mode == "Lowest Cost":
-        eligible["Overall_Score"] = eligible["Cost_Efficiency_Score"]
         eligible = eligible.sort_values(
-            ["Total_Cost_USD", "Task_Fit_Score", "Model_Name"],
-            ascending=[True, False, True],
-        )
-    elif mode == "Balanced":
-        eligible["Overall_Score"] = 0.5 * eligible["Cost_Efficiency_Score"] + 0.5 * eligible["Task_Fit_Score"]
-        eligible = eligible.sort_values(
-            ["Overall_Score", "Total_Cost_USD", "Model_Name"],
-            ascending=[False, True, True],
-        )
-    else:  # Best Capability
-        eligible["Overall_Score"] = eligible["Task_Fit_Score"]
-        eligible = eligible.sort_values(
-            ["Task_Fit_Score", "Total_Cost_USD", "Model_Name"],
-            ascending=[False, True, True],
+            ["Recommendation_Score", "Monthly_Expenditure_USD"],
+            ascending=[False, True],
         )
 
     eligible = eligible.reset_index(drop=True)
     eligible["Rank"] = eligible.index + 1
 
     top = eligible.iloc[0]
-    cheapest_row = eligible.sort_values(["Total_Cost_USD", "Model_Name"]).iloc[0]
+    fits_budget = bool(top["Fits_Budget"])
+    budget_note = (
+        f"fits within your ${monthly_budget:,.2f}/mo budget"
+        if fits_budget
+        else f"exceeds your ${monthly_budget:,.2f}/mo budget (no eligible model fits this budget at {monthly_requests:,} req/mo)"
+    )
 
-    # Pick cheapest alternative distinct from the top recommendation if one exists
-    others = eligible[eligible["Model_Name"] != top["Model_Name"]]
-    if not others.empty:
-        alt_cheapest = others.sort_values(["Total_Cost_USD", "Model_Name"]).iloc[0]
-        alt_name = str(alt_cheapest["Model_Name"])
-        alt_cost = float(alt_cheapest["Total_Cost_USD"])
-    else:
-        alt_name = None
-        alt_cost = None
+    explanation = (
+        f"**{top['Model_Name']}** ({top['Provider']}, **{top['Display_Tier']}**) ranks #1 for "
+        f"**{task_name}** under **{priority}** priority with a composite score of "
+        f"**{top['Recommendation_Score']:.1f}/100** "
+        f"(Quality {top['Quality_Score']:.1f}, Cost Efficiency {top['Cost_Efficiency']:.1f}, "
+        f"Speed {top['Speed_Score_Norm']:.1f}, Task Suitability {top['Suitability_Score']:.1f}). "
+        f"Projected spend is **${top['Monthly_Expenditure_USD']:,.2f}/mo** "
+        f"(${top['Cost_Per_Request_USD']:,.6f}/req), which {budget_note}."
+    )
 
-    reason = _build_reason(mode, task_name, top, cheapest_row)
     return RecommendationResult(
-        mode=mode,
         task_name=task_name,
+        priority=priority,
+        weights=weights,
         recommended_model=str(top["Model_Name"]),
         recommended_provider=str(top["Provider"]),
-        recommended_cost=float(top["Total_Cost_USD"]),
-        reason=reason,
-        cheapest_alternative=alt_name,
-        cheapest_alternative_cost=alt_cost,
+        recommended_tier=str(top["Display_Tier"]),
+        recommendation_score=float(top["Recommendation_Score"]),
+        estimated_monthly_cost=float(top["Monthly_Expenditure_USD"]),
+        fits_budget=fits_budget,
+        quality_score=float(top["Quality_Score"]),
+        speed_score=float(top["Speed_Score_Norm"]),
+        suitability_score=float(top["Suitability_Score"]),
+        cost_efficiency_score=float(top["Cost_Efficiency"]),
+        explanation=explanation,
         ranked_df=eligible,
         ineligible_df=ineligible.reset_index(drop=True),
-    )
-
-
-def _build_reason(mode: str, task_name: str, top: pd.Series, cheapest: pd.Series) -> str:
-    ctx_str = (
-        f"{int(top['Context_Window_Tokens']):,} tokens"
-        if pd.notna(top["Context_Window_Tokens"])
-        else "unspecified context"
-    )
-    if mode == "Lowest Cost":
-        return (
-            f"{top['Model_Name']} ({top['Provider']}) fits the request inside its {ctx_str} context window "
-            f"and delivers the lowest estimated total cost at ${top['Total_Cost_USD']:,.6f}."
-        )
-    if mode == "Balanced":
-        return (
-            f"{top['Model_Name']} ({top['Provider']}) achieves the highest Balanced score "
-            f"({top['Overall_Score']:.2f}/10: 50% cost efficiency {top['Cost_Efficiency_Score']:.2f} + "
-            f"50% editorial {task_name} fit {top['Task_Fit_Score']:.2f}) at ${top['Total_Cost_USD']:,.6f}."
-        )
-    extra = (
-        ""
-        if top["Model_Name"] == cheapest["Model_Name"]
-        else f" (cheapest eligible option is {cheapest['Model_Name']} at ${cheapest['Total_Cost_USD']:,.6f})."
-    )
-    return (
-        f"{top['Model_Name']} ({top['Provider']}) leads on editorial task-fit for {task_name} "
-        f"({top['Task_Fit_Score']:.2f}/10) within its {ctx_str} context window, costing "
-        f"${top['Total_Cost_USD']:,.6f}{extra}"
     )

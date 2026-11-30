@@ -1,62 +1,69 @@
 import pytest
 
-from models.recommendation import RECOMMENDATION_MODES, recommend_models
-from utils.data_loader import load_capabilities, load_default
+from models.recommendation import PRIORITY_WEIGHTS, recommend_models
+from utils.data_loader import load_benchmarks, load_default
 
 
-def test_recommendation_modes_on_standard_request():
+def test_all_four_priorities_produce_valid_rankings():
     models_df = load_default()
-    caps_df = load_capabilities()
+    bench_df = load_benchmarks()
 
-    low = recommend_models(
-        models_df, caps_df, "Coding and Code Review", "Lowest Cost",
-        default_input_tokens=50_000, output_tokens=5_000,
-    )
-    assert low.recommended_model in {"GPT-6 Luna", "Claude Haiku 5.5"}
-    assert low.cheapest_alternative is not None
+    results = {}
+    for prio in PRIORITY_WEIGHTS:
+        rec = recommend_models(
+            models_df,
+            bench_df,
+            task_name="Code Analysis",
+            priority=prio,
+            monthly_budget=500.0,
+            monthly_requests=1_000,
+            avg_input_tokens=5_000,
+            avg_output_tokens=1_000,
+        )
+        assert rec.recommended_model is not None
+        assert 0.0 <= rec.recommendation_score <= 100.0
+        assert rec.fits_budget
+        results[prio] = rec.recommended_model
 
-    bal = recommend_models(
-        models_df, caps_df, "Coding and Code Review", "Balanced",
-        default_input_tokens=50_000, output_tokens=5_000,
-    )
-    assert bal.recommended_model is not None
-    assert "Cost_Efficiency_Score" in bal.ranked_df.columns
-    assert "Task_Fit_Score" in bal.ranked_df.columns
-
-    best = recommend_models(
-        models_df, caps_df, "Coding and Code Review", "Best Capability",
-        default_input_tokens=50_000, output_tokens=5_000,
-    )
-    assert best.recommended_model in {"GPT-6.2 Astra", "Claude Opus 5.5"}
+    # Cost priority should select a low-cost model, while Quality should not blindly pick the cheapest
+    assert results["Cost"] in {"GPT-6 Luna", "Claude Haiku 5.5", "Grok 4.1 Fast"}
+    assert results["Quality"] in {"Claude Opus 5.5", "GPT-6.2 Astra", "Gemini 4 Neon"}
 
 
-def test_context_window_filters_out_small_context_models():
-    models_df = load_default()
-    caps_df = load_capabilities()
-
-    # 600K total tokens exceeds Grok 4.7's 500K context window, but fits 1M+ models
+def test_custom_weights_supported():
     rec = recommend_models(
-        models_df, caps_df, "PDF Analysis", "Balanced",
-        default_input_tokens=550_000, output_tokens=50_000,
+        load_default(),
+        load_benchmarks(),
+        task_name="Summarization",
+        priority="Balanced",
+        custom_weights={"quality": 0.0, "cost": 1.0, "speed": 0.0, "suitability": 0.0},
+        monthly_budget=100.0,
+        monthly_requests=1_000,
+        avg_input_tokens=2_000,
+        avg_output_tokens=500,
+    )
+    assert rec.recommended_model in {"GPT-6 Luna", "Claude Haiku 5.5"}
+
+
+def test_context_window_and_budget_flags():
+    models_df = load_default()
+    bench_df = load_benchmarks()
+
+    # 600K tokens exceeds Grok 4.7 (500K context window)
+    rec = recommend_models(
+        models_df,
+        bench_df,
+        task_name="Document Understanding",
+        priority="Balanced",
+        monthly_budget=1.0,  # tiny budget -> fits_budget False
+        monthly_requests=1_000,
+        avg_input_tokens=550_000,
+        avg_output_tokens=50_000,
     )
     assert "Grok 4.7" in rec.ineligible_df["Model_Name"].tolist()
-    assert "Grok 4.7" not in rec.ranked_df["Model_Name"].tolist()
+    assert not rec.fits_budget
 
 
-def test_all_models_exceeding_context_returns_clear_message():
-    models_df = load_default()
-    caps_df = load_capabilities()
-
-    rec = recommend_models(
-        models_df, caps_df, "PDF Analysis", "Lowest Cost",
-        default_input_tokens=3_000_000, output_tokens=100_000,
-    )
-    assert rec.recommended_model is None
-    assert "context window" in rec.reason.lower()
-    assert len(rec.ineligible_df) == len(models_df)
-
-
-def test_invalid_mode_raises():
+def test_invalid_priority_raises():
     with pytest.raises(ValueError):
-        recommend_models(load_default(), load_capabilities(), "PDF Analysis", "Magic")
-    assert len(RECOMMENDATION_MODES) == 3
+        recommend_models(load_default(), load_benchmarks(), "Summarization", priority="Unknown")

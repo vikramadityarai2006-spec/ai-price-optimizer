@@ -1,6 +1,6 @@
 [theme]
-base = "light"
-primaryColor = "#0F766E"
+base = "dark"
+primaryColor = "#14B8A6"
 font = "sans serif"
 
 [browser]

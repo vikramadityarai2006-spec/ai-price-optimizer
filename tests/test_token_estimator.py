@@ -2,30 +2,35 @@ from models.tasks import TASK_NAMES, estimate_output_tokens
 from utils.token_estimator import estimate_input_tokens, estimate_tokens_by_provider
 
 
-def test_openai_uses_tiktoken_and_distinguishes_others():
+def test_provider_specific_token_estimation():
     text = "Hello world! " * 100
     ests = estimate_tokens_by_provider(text, ["OpenAI", "Google Gemini", "Anthropic Claude", "xAI Grok"])
     assert ests["OpenAI"].tokens > 0
     assert ests["OpenAI"].is_tokenizer_derived
     assert "tiktoken" in ests["OpenAI"].method_label
 
+    # Anthropic uses 3.8 cpt vs Gemini/Grok 4.0 cpt on prose -> distinct non-identical counts
+    assert ests["Anthropic Claude"].tokens > ests["Google Gemini"].tokens
     for prov in ("Google Gemini", "Anthropic Claude", "xAI Grok"):
-        assert ests[prov].tokens > 0
         assert not ests[prov].is_tokenizer_derived
         assert "Approximate" in ests[prov].method_label
 
 
+def test_code_density_increases_heuristic_token_estimate():
+    code = "def f(x):\n    return x * 2\n" * 40
+    prose_est = estimate_input_tokens(code, "Google Gemini", is_code=False)
+    code_est = estimate_input_tokens(code, "Google Gemini", is_code=True)
+    assert code_est.tokens > prose_est.tokens
+
+
 def test_empty_text_returns_zero_tokens():
-    est = estimate_input_tokens("   ", "OpenAI")
-    assert est.tokens == 0
+    assert estimate_input_tokens("   ", "OpenAI").tokens == 0
 
 
-def test_all_eleven_tasks_produce_positive_output_estimates():
-    assert len(TASK_NAMES) == 11
+def test_tasks_and_output_length_settings():
+    assert len(TASK_NAMES) == 7
     for task in TASK_NAMES:
-        out = estimate_output_tokens(task, 10_000)
-        assert out > 0
-    # Code Generation should generally assume larger output than Document Q&A for the same input
-    assert estimate_output_tokens("Code Generation", 10_000) > estimate_output_tokens(
-        "Document Question Answering", 10_000
-    )
+        short_out = estimate_output_tokens(task, 10_000, "Short")
+        med_out = estimate_output_tokens(task, 10_000, "Medium")
+        long_out = estimate_output_tokens(task, 10_000, "Detailed")
+        assert 0 < short_out <= med_out <= long_out

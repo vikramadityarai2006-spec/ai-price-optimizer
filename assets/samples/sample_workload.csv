@@ -1,0 +1,5 @@
+department,monthly_requests,avg_input_tokens,avg_output_tokens,task_type
+Customer Support,25000,1200,300,Question Answering
+Research Team,4000,15000,2000,Summarization
+Engineering,8000,6000,1500,Code Analysis
+Finance,3000,8000,1200,Data Analysis

@@ -1,6 +1,13 @@
 import pytest
 
-from utils.calculations import add_estimated_cost, format_tokens, token_cost, total_cost
+from utils.calculations import (
+    add_estimated_cost,
+    cost_per_request,
+    format_tokens,
+    monthly_expenditure,
+    token_cost,
+    total_cost,
+)
 from utils.data_loader import load_default
 
 
@@ -50,3 +57,10 @@ def test_format_usd():
     assert format_usd(2) == "$2.00"
     assert format_usd(1234.5) == "$1,234.50"
     assert format_usd(0.000125) == "$0.000125"
+
+
+def test_monthly_expenditure_and_per_request():
+    per_req = cost_per_request(100_000, 50_000, input_price=2.0, output_price=10.0)
+    assert per_req == pytest.approx(0.2 + 0.5)
+    monthly = monthly_expenditure(1_000, 100_000, 50_000, input_price=2.0, output_price=10.0)
+    assert monthly == pytest.approx(700.0)

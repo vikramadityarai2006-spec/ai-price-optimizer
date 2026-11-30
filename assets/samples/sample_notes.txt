@@ -1,0 +1,6 @@
+Illustrative Sample Document (for AI Price Optimizer testing)
+
+Quarterly Product & Engineering Review
+1. System reliability remained above 99.9% across all core microservices.
+2. Token consumption grew by 32% due to increased document summarization and code review workloads.
+3. Moving high-volume classification and FAQ tasks to budget-tier models reduced estimated monthly spend by 48%.

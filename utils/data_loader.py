@@ -1,7 +1,8 @@
-"""Loading, validating and sharing the pricing & capability datasets.
+"""Centralized loading, validation and session-state sharing for pricing & benchmarks.
 
-The active dataset lives in st.session_state so that all pages share consistent
-pricing, context window, and capability information.
+All four core modules (File Analysis, Smart Recommendation, Model Comparison,
+Budget Optimizer) read from this shared pricing + benchmark catalog and unified
+session context so users never have to re-enter their workload across pages.
 """
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import pandas as pd
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DEFAULT_CSV = DATA_DIR / "ai_models.csv"
-CAPABILITIES_CSV = DATA_DIR / "model_capabilities.csv"
+BENCHMARKS_CSV = DATA_DIR / "model_benchmarks.csv"
 
 REQUIRED_COLUMNS = [
     "Provider",
@@ -27,6 +28,14 @@ NUMERIC_COLUMNS = [
     "Output_Price_Per_1M_Tokens",
     "Maximum_Input_Tokens",
     "Maximum_Output_Tokens",
+]
+
+BENCHMARK_SCORE_COLUMNS = [
+    "Accuracy_Score",
+    "Speed_Score",
+    "Coding_Score",
+    "Reasoning_Score",
+    "Document_Score",
 ]
 
 
@@ -58,12 +67,7 @@ def inspect_raw(df: pd.DataFrame) -> dict:
 
 
 def clean_dataframe(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
-    """Turn a raw dataframe into analysis-ready data.
-
-    Returns (clean_df, notes). Raises ValueError if required columns are missing
-    or no usable rows remain. Rows with missing / non-numeric / non-positive
-    prices, capacities, or context windows (when present) are dropped and noted.
-    """
+    """Turn a raw dataframe into analysis-ready pricing data."""
     notes: list[str] = []
     work = df.copy()
     work.columns = [str(c).strip() for c in work.columns]
@@ -122,19 +126,66 @@ def load_default() -> pd.DataFrame:
     return clean
 
 
-def load_capabilities() -> pd.DataFrame:
-    """Load the editorial task-capability ratings CSV."""
-    if not CAPABILITIES_CSV.exists():
+def load_benchmarks() -> pd.DataFrame:
+    """Load the centralized model benchmark & capability dataset."""
+    if not BENCHMARKS_CSV.exists():
         return pd.DataFrame(
-            columns=["Model_Name", "Reasoning_Depth", "Coding_Quality",
-                     "Document_Multimodal", "Speed_Latency", "Evidence_Basis"]
+            columns=["Model_Name", *BENCHMARK_SCORE_COLUMNS, "Measured_TPS",
+                     "Intelligence_Index", "Benchmark_Source", "Score_Basis"]
         )
-    return pd.read_csv(CAPABILITIES_CSV)
+    df = pd.read_csv(BENCHMARKS_CSV)
+    for col in [*BENCHMARK_SCORE_COLUMNS, "Measured_TPS", "Intelligence_Index"]:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+    return df
+
+
+def load_capabilities() -> pd.DataFrame:
+    """Alias for load_benchmarks() to preserve compatibility."""
+    return load_benchmarks()
+
+
+def get_merged_catalog(models_df: pd.DataFrame, benchmarks_df: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Combine pricing, benchmark scores, and live K-Means tier labels."""
+    bench = load_benchmarks() if benchmarks_df is None else benchmarks_df
+    merged = models_df.copy()
+    if not bench.empty:
+        merged = merged.merge(bench, on="Model_Name", how="left")
+    for col in BENCHMARK_SCORE_COLUMNS:
+        if col not in merged.columns:
+            merged[col] = 50.0
+        merged[col] = pd.to_numeric(merged[col], errors="coerce").fillna(50.0)
+    if "Benchmark_Source" not in merged.columns:
+        merged["Benchmark_Source"] = "Not provided"
+    if "Score_Basis" not in merged.columns:
+        merged["Score_Basis"] = "Neutral baseline (no benchmark entry)"
+    merged["Benchmark_Source"] = merged["Benchmark_Source"].fillna("Not provided")
+    merged["Score_Basis"] = merged["Score_Basis"].fillna("Neutral baseline (no benchmark entry)")
+
+    try:
+        from models.clustering import run_kmeans
+
+        km = run_kmeans(models_df)
+        tier_map = km.data.set_index("Model_Name")["Category"].to_dict()
+        merged["Price_Tier"] = merged["Model_Name"].map(tier_map).fillna("Mid-Range")
+    except (ValueError, ImportError, OSError):
+        # Fallback if < 3 distinct price points or sklearn DLL blocked in restricted local environment
+        combined = merged["Input_Price_Per_1M_Tokens"] + merged["Output_Price_Per_1M_Tokens"]
+        if combined.nunique() >= 3:
+            merged["Price_Tier"] = pd.qcut(combined.rank(method="first"), q=3, labels=["Budget", "Mid-Range", "Premium"]).astype(str)
+        else:
+            merged["Price_Tier"] = "Mid-Range"
+
+    merged["Display_Tier"] = merged["Price_Tier"].replace({
+        "Budget": "Budget Models",
+        "Mid-Range": "Balanced Models",
+        "Premium": "Premium Models",
+    })
+    return merged
 
 
 # ---- Streamlit session helpers (imported lazily so tests don't need Streamlit) ----
 def get_data() -> pd.DataFrame:
-    """Return the active pricing dataset."""
     import streamlit as st
 
     if "models_df" not in st.session_state:
@@ -148,31 +199,55 @@ def set_data(df: pd.DataFrame, origin: str) -> None:
 
     st.session_state["models_df"] = df.reset_index(drop=True)
     st.session_state["data_origin"] = origin
-    # Invalidate cached LP solution so Analytics reflects dataset edits immediately.
     st.session_state.pop("lp_result", None)
     st.session_state.pop("lp_args", None)
+    st.session_state.pop("lp_sig", None)
 
 
 def reset_data() -> None:
     set_data(load_default(), "Bundled CSV (data/ai_models.csv)")
 
 
+def get_benchmarks() -> pd.DataFrame:
+    import streamlit as st
+
+    if "benchmarks_df" not in st.session_state:
+        st.session_state["benchmarks_df"] = load_benchmarks()
+    return st.session_state["benchmarks_df"].copy()
+
+
+def set_benchmarks(df: pd.DataFrame) -> None:
+    import streamlit as st
+
+    st.session_state["benchmarks_df"] = df.reset_index(drop=True)
+
+
+def reset_benchmarks() -> None:
+    set_benchmarks(load_benchmarks())
+
+
 def get_analysis_context() -> dict | None:
-    """Return the active file-analysis or manual workload context, if set."""
     import streamlit as st
 
     return st.session_state.get("analysis_context")
 
 
 def set_analysis_context(context: dict) -> None:
-    """Store the active file-analysis or manual workload context in session_state."""
     import streamlit as st
 
     st.session_state["analysis_context"] = context
 
 
 def clear_analysis_context() -> None:
-    """Clear the active file-analysis workload from session_state."""
     import streamlit as st
 
     st.session_state.pop("analysis_context", None)
+
+
+def record_comparison_history(entry: dict) -> None:
+    """Keep up to 5 recent comparisons in session_state for the Dashboard."""
+    import streamlit as st
+
+    hist = st.session_state.setdefault("recent_comparisons", [])
+    hist.insert(0, entry)
+    st.session_state["recent_comparisons"] = hist[:5]

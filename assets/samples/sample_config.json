@@ -1,0 +1,6 @@
+{
+  "note": "Illustrative sample JSON payload for File Analysis testing",
+  "project": "AI Price Optimizer",
+  "tasks": ["Summarization", "Question Answering", "Data Analysis", "Code Analysis"],
+  "monthly_budget_usd": 250.0
+}

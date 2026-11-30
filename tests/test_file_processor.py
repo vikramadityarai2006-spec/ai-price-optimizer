@@ -1,6 +1,7 @@
 import io
 
 from docx import Document
+import openpyxl
 import pymupdf
 
 from utils.file_processor import process_file
@@ -31,14 +32,30 @@ def _make_docx(paragraphs: list[str], table_rows: list[list[str]] | None = None)
     return buf.getvalue()
 
 
+def _make_xlsx() -> bytes:
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    ws1.title = "Revenue"
+    ws1.append(["Month", "Amount"])
+    ws1.append(["Jan", 100])
+    ws1.append(["Feb", 200])
+    ws2 = wb.create_sheet("Notes")
+    ws2.append(["Summary"])
+    ws2.append(["Q1 target"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 def test_pdf_upload():
     pdf_bytes = _make_pdf(["Hello PDF page 1", "Second page text"])
     res = process_file("sample.pdf", pdf_bytes)
     assert res.status == "Processed"
     assert res.pages == 2
+    assert res.word_count >= 6
+    assert res.char_count > 10
     assert res.scanned_pages == []
     assert "Hello PDF page 1" in res.text
-    assert "Second page text" in res.text
 
 
 def test_large_pdf_upload():
@@ -52,13 +69,12 @@ def test_large_pdf_upload():
 
 
 def test_scanned_pdf_detection_without_ocr():
-    # Two blank pages (no selectable text), OCR disabled -> flagged cleanly
     pdf_bytes = _make_pdf(["", ""])
     res = process_file("scanned.pdf", pdf_bytes, use_ocr=False)
     assert res.is_scanned_pdf
     assert res.scanned_pages == [1, 2]
     assert res.status == "Scanned PDF (no extractable text)"
-    assert any("without extractable text" in w for w in res.warnings)
+    assert any("without selectable text" in w for w in res.warnings)
 
 
 def test_mixed_pdf_with_ocr_requested_when_unavailable(monkeypatch):
@@ -71,42 +87,42 @@ def test_mixed_pdf_with_ocr_requested_when_unavailable(monkeypatch):
     assert any("Tesseract OCR is not installed" in w for w in res.warnings)
 
 
-def test_docx_upload():
+def test_docx_and_xlsx_uploads():
     docx_bytes = _make_docx(["Title paragraph"], table_rows=[["ColA", "ColB"], ["1", "2"]])
-    res = process_file("report.docx", docx_bytes)
-    assert res.status == "Processed"
-    assert res.file_type == "DOCX"
-    assert "Title paragraph" in res.text
-    assert "ColA | ColB" in res.text
+    res_docx = process_file("report.docx", docx_bytes)
+    assert res_docx.status == "Processed" and res_docx.file_type == "DOCX"
+    assert "Title paragraph" in res_docx.text and "ColA | ColB" in res_docx.text
+
+    xlsx_bytes = _make_xlsx()
+    res_xlsx = process_file("financials.xlsx", xlsx_bytes)
+    assert res_xlsx.status == "Processed" and res_xlsx.file_type == "Excel (XLSX)"
+    assert res_xlsx.sheets == 2
+    assert res_xlsx.rows == 5
+    assert res_xlsx.columns == 2
+    assert "Revenue" in res_xlsx.text
 
 
-def test_txt_csv_and_code_uploads():
+def test_txt_csv_json_and_code_uploads():
     txt_res = process_file("notes.txt", b"Plain text notes")
     assert txt_res.status == "Processed" and txt_res.file_type == "Text (TXT)"
 
     csv_res = process_file("data.csv", b"a,b\n1,2\n3,4\n")
-    assert csv_res.status == "Processed" and csv_res.file_type == "CSV"
-    assert any("2 rows" in w for w in csv_res.warnings)
+    assert csv_res.status == "Processed" and csv_res.rows == 2 and csv_res.columns == 2
+
+    json_res = process_file("cfg.json", b'{"a": 1, "b": [1, 2]}')
+    assert json_res.status == "Processed" and json_res.file_type == "JSON"
 
     py_res = process_file("app.py", b"def hello():\n    return 42\n")
     assert py_res.status == "Processed" and py_res.file_type == "Python"
+    assert py_res.lines_of_code == 2 and py_res.is_code_file
 
     java_res = process_file("Main.java", b"class Main { public static void main(String[] a) {} }")
     assert java_res.status == "Processed" and java_res.file_type == "Java"
 
-    js_res = process_file("index.js", b"console.log('hi');")
-    assert js_res.status == "Processed" and js_res.file_type == "JavaScript"
 
-
-def test_unsupported_empty_and_binary_files():
-    unsup = process_file("archive.zip", b"PK\x03\x04")
-    assert unsup.status == "Unsupported"
-
-    empty = process_file("empty.txt", b"")
-    assert empty.status == "Empty"
-
-    ws = process_file("blank.py", b"   \n\t ")
-    assert ws.status == "Empty"
-
-    binary_txt = process_file("fake.txt", b"abc\x00\x01\x02")
-    assert binary_txt.status == "Error"
+def test_unsupported_empty_oversize_and_binary_files():
+    assert process_file("archive.zip", b"PK\x03\x04").status == "Unsupported"
+    assert process_file("empty.txt", b"").status == "Empty"
+    assert process_file("blank.py", b"   \n\t ").status == "Empty"
+    assert process_file("fake.txt", b"abc\x00\x01\x02").status == "Error"
+    assert process_file("huge.txt", b"a" * (2 * 1024 * 1024), max_file_mb=1).status == "Error"

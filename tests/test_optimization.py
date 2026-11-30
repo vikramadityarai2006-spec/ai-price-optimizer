@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from models.optimization import optimize_tokens
-from utils.data_loader import load_default
+from models.optimization import optimize_multi_task_budget, optimize_tokens
+from utils.data_loader import get_merged_catalog, load_benchmarks, load_default
 
 M = 1_000_000
 
@@ -88,3 +88,27 @@ def test_allocation_never_exceeds_capacity_or_goes_negative():
     for _, a in r.allocation.iterrows():
         assert -1e-6 <= a["Input_Tokens"] <= caps.loc[a["Model_Name"], "Maximum_Input_Tokens"] + 1
         assert -1e-6 <= a["Output_Tokens"] <= caps.loc[a["Model_Name"], "Maximum_Output_Tokens"] + 1
+
+
+def test_multi_task_budget_optimizer_routes_and_checks_constraints():
+    catalog = get_merged_catalog(load_default(), load_benchmarks())
+    demands = [
+        {"task": "Simple Questions", "requests": 1000, "avg_input_tokens": 500, "avg_output_tokens": 200, "preferred_tier": "Budget Models"},
+        {"task": "Document Summarization", "requests": 500, "avg_input_tokens": 2000, "avg_output_tokens": 500, "preferred_tier": "Balanced Models"},
+        {"task": "Complex Reasoning", "requests": 100, "avg_input_tokens": 3000, "avg_output_tokens": 1000, "preferred_tier": "Premium Models"},
+    ]
+    res = optimize_multi_task_budget(catalog, demands, monthly_budget=50.0, min_quality=55.0)
+    assert res.status == "optimal" and res.success
+    assert res.total_cost <= 50.0 + 1e-6
+    assert all(c["Passed"] for c in res.checks)
+    assert set(res.allocation["Task"]) == {"Simple Questions", "Document Summarization", "Complex Reasoning"}
+
+
+def test_multi_task_budget_infeasible_when_budget_too_low():
+    catalog = get_merged_catalog(load_default(), load_benchmarks())
+    demands = [
+        {"task": "Complex Reasoning", "requests": 5000, "avg_input_tokens": 10_000, "avg_output_tokens": 2_000, "preferred_tier": "Premium Models"},
+    ]
+    res = optimize_multi_task_budget(catalog, demands, monthly_budget=1.0, min_quality=75.0)
+    assert res.status == "infeasible_budget" and not res.success
+    assert res.min_cost_ignoring_budget > 1.0
