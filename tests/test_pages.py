@@ -14,13 +14,19 @@ def test_page_runs(page):
     assert not at.exception, [e.value for e in at.exception]
 
 
-def test_file_analysis_manual_workload_persists():
+def test_file_analysis_manual_workload_and_sample_loading():
     at = AppTest.from_file(str(ROOT / "pages/2_File_Analysis.py"), default_timeout=60).run()
-    # Second button on File Analysis is "Save manual workload" (first is "Clear all")
-    at.button[1].click().run()
+    save_btn = next(b for b in at.button if "Save manual workload" in b.label)
+    save_btn.click().run()
     assert not at.exception
     assert any("Saved workload" in s.value for s in at.success)
     assert "analysis_context" in at.session_state
+
+    # Also test loading an illustrative sample file
+    sample_btn = next(b for b in at.button if "Load sample" in b.label)
+    sample_btn.click().run()
+    assert not at.exception
+    assert at.session_state["analysis_context"]["mode"] == "file"
 
 
 def test_smart_recommendation_page_renders_card():
